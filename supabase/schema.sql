@@ -38,17 +38,54 @@ create table public.device_pairings (
 );
 
 -- Rate limits survive deleting and re-adding a device: every pairing SMS and
--- every code check is logged per IMEI and per user. The server refuses when an
--- IMEI has more than 5 failed checks or 3 SMS in the last hour, before it
--- compares any code (vendor binding codes included). Service role only.
+-- every code check is logged per IMEI and per user. Limits are checked and the
+-- attempt recorded atomically by reserve_pairing_attempt() below, before any
+-- code is compared. Service role only.
 create table public.pairing_attempts (
   id bigint generated always as identity primary key,
   imei text not null,
   user_id uuid not null,
-  kind text not null check (kind in ('sms_sent', 'check_failed', 'check_ok')),
+  kind text not null check (kind in ('sms_sent', 'code_check', 'vendor_check', 'check_ok')),
   at timestamptz not null default now()
 );
 create index pairing_attempts_imei_at on public.pairing_attempts (imei, at desc);
+
+-- Called by the server before it sends an SMS or compares a code. Takes a
+-- per-IMEI lock, so parallel requests can't slip past the limits, and records
+-- the attempt first (the server later marks it 'check_ok' on success).
+-- Limits per hour:
+--   * per (imei, user): 5 checks, 3 SMS: one claimant can't brute-force
+--   * per imei, all users: 50 checks: a high global ceiling, so a stranger
+--     can't lock the real owner out with a handful of failures
+-- The vendor binding-code path uses its own kind and per-user bucket only.
+create function public.reserve_pairing_attempt(p_imei text, p_user uuid, p_kind text)
+returns boolean
+language plpgsql security definer set search_path = public as $$
+declare
+  mine int;
+  everyone int;
+begin
+  perform pg_advisory_xact_lock(hashtext(p_imei));
+
+  select count(*) into mine from pairing_attempts
+   where imei = p_imei and user_id = p_user and kind = p_kind and at > now() - interval '1 hour';
+  if mine >= (case when p_kind = 'sms_sent' then 3 else 5 end) then
+    return false;
+  end if;
+
+  if p_kind = 'code_check' then
+    select count(*) into everyone from pairing_attempts
+     where imei = p_imei and kind = 'code_check' and at > now() - interval '1 hour';
+    if everyone >= 50 then
+      return false;
+    end if;
+  end if;
+
+  insert into pairing_attempts (imei, user_id, kind) values (p_imei, p_user, p_kind);
+  return true;
+end $$;
+
+revoke all on function public.reserve_pairing_attempt(text, uuid, text) from public, anon, authenticated;
 
 create table public.audio_clips (
   id uuid primary key default gen_random_uuid(),
