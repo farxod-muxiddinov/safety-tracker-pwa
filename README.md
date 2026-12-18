@@ -25,7 +25,7 @@ Phone (PWA on Vercel) ──► /api/tracker (Vercel function) ──► Tracker
         └──► Supabase: Auth (magic link), profiles, devices, audio_clips, Storage (Opus)
 ```
 
-1. **Supabase:** create a project, run [`supabase/schema.sql`](supabase/schema.sql). Every table has row-level security, so a user only sees their own devices and clips.
+1. **Supabase:** create a project, run [`supabase/schema.sql`](supabase/schema.sql). Every table has row-level security, so a user only sees their own devices and clips. An IMEI can belong to one account only, and a new device stays `verified = false` until the user proves possession (a pairing code sent by SMS to the tracker SIM, or the vendor's binding code). The location proxy serves verified devices only, so nobody can track a stranger by typing their IMEI.
 2. **Vercel:** import this repo, set `TRACKER_API_URL`, `TRACKER_API_KEY`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`.
 3. In `app.js` set `CONFIG.trackerEndpoint = "/api/tracker"`. [`api/tracker.js`](api/tracker.js) normalizes the vendor response to one shape: `{ imei, lat, lng, battery, speedKmh, accuracyM, online, ts }`. Only `normalize()` changes per vendor.
 

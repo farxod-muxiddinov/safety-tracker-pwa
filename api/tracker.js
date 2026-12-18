@@ -15,8 +15,10 @@ const IMEI_RE = /^\d{15}$/;
 async function userOwnsImei(req, imei) {
   const auth = req.headers.authorization || "";
   if (!auth.startsWith("Bearer ")) return false;
-  // RLS on "devices" means this query only returns the caller's own rows.
-  const url = `${process.env.SUPABASE_URL}/rest/v1/devices?select=id&imei=eq.${imei}`;
+  // RLS on "devices" means this query only returns the caller's own rows, and
+  // verified=true means ownership was proven (pairing code to the tracker SIM),
+  // not just claimed by typing an IMEI. See supabase/schema.sql.
+  const url = `${process.env.SUPABASE_URL}/rest/v1/devices?select=id&imei=eq.${imei}&verified=eq.true`;
   const res = await fetch(url, {
     headers: { apikey: process.env.SUPABASE_ANON_KEY, Authorization: auth },
   });
