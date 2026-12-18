@@ -30,10 +30,11 @@ create unique index devices_one_verified_owner on public.devices (imei) where ve
 
 -- Pairing secrets live apart from devices, readable by the service role only
 -- (RLS on, no policies, no grants). Store an HMAC of the code with a
--- server-side key, expire it, and cap attempts.
+-- server-side key. Each issued code allows 3 checks, then it is invalidated.
 create table public.device_pairings (
   device_id uuid primary key references public.devices on delete cascade,
   code_hmac text not null,
+  attempts int not null default 0 check (attempts <= 3),
   expires_at timestamptz not null default now() + interval '15 minutes'
 );
 
@@ -45,47 +46,69 @@ create table public.pairing_attempts (
   id bigint generated always as identity primary key,
   imei text not null,
   user_id uuid not null,
-  kind text not null check (kind in ('sms_sent', 'code_check', 'vendor_check', 'check_ok')),
+  kind text not null check (kind in ('sms_sent', 'code_check', 'vendor_check')),
   at timestamptz not null default now()
 );
 create index pairing_attempts_imei_at on public.pairing_attempts (imei, at desc);
+create index pairing_attempts_user_at on public.pairing_attempts (user_id, at desc);
 
--- Called by the server before it sends an SMS or compares a code. Takes a
--- per-IMEI lock, so parallel requests can't slip past the limits, and records
--- the attempt first (the server later marks it 'check_ok' on success).
--- Limits per hour:
---   * per (imei, user): 5 checks, 3 SMS: one claimant can't brute-force
---   * per imei, all users: 50 checks: a high global ceiling, so a stranger
---     can't lock the real owner out with a handful of failures
--- The vendor binding-code path uses its own kind and per-user bucket only.
+-- Called by the server before it sends an SMS or compares a code. A per-IMEI
+-- lock makes check-and-record atomic, and the attempt is recorded before any
+-- comparison. Limits per hour (all low, every kind capped on every axis):
+--   kind           per (imei,user)  per imei, all users  per user, all imeis
+--   sms_sent              2                  4                    6
+--   code_check            5                 15                   20
+--   vendor_check          3                  6                   10
+-- A real owner locked out by someone else's failures recovers through the
+-- vendor (binding reset) or support, not through a higher cap.
 create function public.reserve_pairing_attempt(p_imei text, p_user uuid, p_kind text)
 returns boolean
 language plpgsql security definer set search_path = public as $$
 declare
-  mine int;
-  everyone int;
+  lim int[] := case p_kind
+    when 'sms_sent'     then array[2, 4, 6]
+    when 'code_check'   then array[5, 15, 20]
+    when 'vendor_check' then array[3, 6, 10]
+  end;
 begin
-  perform pg_advisory_xact_lock(hashtext(p_imei));
-
-  select count(*) into mine from pairing_attempts
-   where imei = p_imei and user_id = p_user and kind = p_kind and at > now() - interval '1 hour';
-  if mine >= (case when p_kind = 'sms_sent' then 3 else 5 end) then
-    return false;
+  if lim is null then
+    raise exception 'unknown kind %', p_kind;
   end if;
+  perform pg_advisory_xact_lock(hashtext(p_imei));
+  perform pg_advisory_xact_lock(hashtext(p_user::text));
 
-  if p_kind = 'code_check' then
-    select count(*) into everyone from pairing_attempts
-     where imei = p_imei and kind = 'code_check' and at > now() - interval '1 hour';
-    if everyone >= 50 then
-      return false;
-    end if;
+  if (select count(*) from pairing_attempts where imei = p_imei and user_id = p_user
+        and kind = p_kind and at > now() - interval '1 hour') >= lim[1]
+  or (select count(*) from pairing_attempts where imei = p_imei
+        and kind = p_kind and at > now() - interval '1 hour') >= lim[2]
+  or (select count(*) from pairing_attempts where user_id = p_user
+        and kind = p_kind and at > now() - interval '1 hour') >= lim[3] then
+    return false;
   end if;
 
   insert into pairing_attempts (imei, user_id, kind) values (p_imei, p_user, p_kind);
   return true;
 end $$;
 
+-- Per issued code: count the check atomically; the 4th check deletes the code.
+create function public.use_pairing_code(p_device uuid)
+returns boolean
+language plpgsql security definer set search_path = public as $$
+declare
+  n int;
+begin
+  update device_pairings set attempts = attempts + 1
+   where device_id = p_device and attempts < 3 and expires_at > now()
+  returning attempts into n;
+  if n is null then
+    delete from device_pairings where device_id = p_device;
+    return false;
+  end if;
+  return true;
+end $$;
+
 revoke all on function public.reserve_pairing_attempt(text, uuid, text) from public, anon, authenticated;
+revoke all on function public.use_pairing_code(uuid) from public, anon, authenticated;
 
 create table public.audio_clips (
   id uuid primary key default gen_random_uuid(),
