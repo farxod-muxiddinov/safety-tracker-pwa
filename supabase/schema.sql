@@ -54,21 +54,25 @@ create index pairing_attempts_user_at on public.pairing_attempts (user_id, at de
 
 -- Called by the server before it sends an SMS or compares a code. A per-IMEI
 -- lock makes check-and-record atomic, and the attempt is recorded before any
--- comparison. Limits per hour (all low, every kind capped on every axis):
+-- comparison. Limits per hour (0 = no cap on that axis):
 --   kind           per (imei,user)  per imei, all users  per user, all imeis
 --   sms_sent              2                  4                    6
---   code_check            5                 15                   20
---   vendor_check          3                  6                   10
--- A real owner locked out by someone else's failures recovers through the
--- vendor (binding reset) or support, not through a higher cap.
+--   code_check            5                  0                   20
+--   vendor_check          3                  0                   10
+-- Only SMS has a shared per-IMEI bucket (cost and flooding control). Code
+-- checks need no shared bucket: SMS codes are random, each allows 3 checks,
+-- and at most 4 are issued per IMEI per hour, so guesses are already bounded.
+-- Leaving the shared bucket off the code paths means strangers' failures can
+-- never lock the real owner out, and the vendor binding code stays a working
+-- recovery path. Sign-up requires a confirmed email to slow account fan-out.
 create function public.reserve_pairing_attempt(p_imei text, p_user uuid, p_kind text)
 returns boolean
 language plpgsql security definer set search_path = public as $$
 declare
   lim int[] := case p_kind
     when 'sms_sent'     then array[2, 4, 6]
-    when 'code_check'   then array[5, 15, 20]
-    when 'vendor_check' then array[3, 6, 10]
+    when 'code_check'   then array[5, 0, 20]
+    when 'vendor_check' then array[3, 0, 10]
   end;
 begin
   if lim is null then
@@ -79,8 +83,8 @@ begin
 
   if (select count(*) from pairing_attempts where imei = p_imei and user_id = p_user
         and kind = p_kind and at > now() - interval '1 hour') >= lim[1]
-  or (select count(*) from pairing_attempts where imei = p_imei
-        and kind = p_kind and at > now() - interval '1 hour') >= lim[2]
+  or (lim[2] > 0 and (select count(*) from pairing_attempts where imei = p_imei
+        and kind = p_kind and at > now() - interval '1 hour') >= lim[2])
   or (select count(*) from pairing_attempts where user_id = p_user
         and kind = p_kind and at > now() - interval '1 hour') >= lim[3] then
     return false;
