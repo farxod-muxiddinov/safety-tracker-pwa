@@ -34,9 +34,21 @@ create unique index devices_one_verified_owner on public.devices (imei) where ve
 create table public.device_pairings (
   device_id uuid primary key references public.devices on delete cascade,
   code_hmac text not null,
-  attempts int not null default 0 check (attempts <= 5),
   expires_at timestamptz not null default now() + interval '15 minutes'
 );
+
+-- Rate limits survive deleting and re-adding a device: every pairing SMS and
+-- every code check is logged per IMEI and per user. The server refuses when an
+-- IMEI has more than 5 failed checks or 3 SMS in the last hour, before it
+-- compares any code (vendor binding codes included). Service role only.
+create table public.pairing_attempts (
+  id bigint generated always as identity primary key,
+  imei text not null,
+  user_id uuid not null,
+  kind text not null check (kind in ('sms_sent', 'check_failed', 'check_ok')),
+  at timestamptz not null default now()
+);
+create index pairing_attempts_imei_at on public.pairing_attempts (imei, at desc);
 
 create table public.audio_clips (
   id uuid primary key default gen_random_uuid(),
@@ -51,6 +63,8 @@ alter table public.devices enable row level security;
 alter table public.audio_clips enable row level security;
 alter table public.device_pairings enable row level security;
 revoke all on public.device_pairings from anon, authenticated;
+alter table public.pairing_attempts enable row level security;
+revoke all on public.pairing_attempts from anon, authenticated;
 
 create policy "own profile" on public.profiles
   for all using (id = auth.uid()) with check (id = auth.uid());
