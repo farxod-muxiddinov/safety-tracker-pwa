@@ -12,15 +12,30 @@ create table public.devices (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users on delete cascade default auth.uid(),
   name text not null,
-  imei text not null unique check (imei ~ '^\d{15}$'),  -- one owner per tracker
+  imei text not null check (imei ~ '^\d{15}$'),
   sim_number text not null,
   -- A user can't claim a tracker just by typing its IMEI. The row starts
   -- unverified; only the server (service role) sets verified = true after the
-  -- user proves possession: a pairing code sent by SMS to the tracker SIM, or
-  -- the vendor's own binding code. /api/tracker serves verified devices only.
+  -- user proves possession: the vendor's binding code, or a pairing code sent
+  -- by SMS to the SIM the vendor has on record for this IMEI (never to a
+  -- number the user typed). /api/tracker serves verified devices only.
   verified boolean not null default false,
-  pairing_code_hash text,
-  created_at timestamptz default now()
+  created_at timestamptz default now(),
+  unique (owner_id, imei)
+);
+
+-- Several users may have a pending claim, but only one can own a tracker,
+-- so nobody can block a real owner by claiming an IMEI first.
+create unique index devices_one_verified_owner on public.devices (imei) where verified;
+
+-- Pairing secrets live apart from devices, readable by the service role only
+-- (RLS on, no policies, no grants). Store an HMAC of the code with a
+-- server-side key, expire it, and cap attempts.
+create table public.device_pairings (
+  device_id uuid primary key references public.devices on delete cascade,
+  code_hmac text not null,
+  attempts int not null default 0 check (attempts <= 5),
+  expires_at timestamptz not null default now() + interval '15 minutes'
 );
 
 create table public.audio_clips (
@@ -34,6 +49,8 @@ create table public.audio_clips (
 alter table public.profiles enable row level security;
 alter table public.devices enable row level security;
 alter table public.audio_clips enable row level security;
+alter table public.device_pairings enable row level security;
+revoke all on public.device_pairings from anon, authenticated;
 
 create policy "own profile" on public.profiles
   for all using (id = auth.uid()) with check (id = auth.uid());
@@ -41,10 +58,23 @@ create policy "own profile" on public.profiles
 create policy "own devices" on public.devices
   for all using (owner_id = auth.uid()) with check (owner_id = auth.uid());
 
--- Users may edit name and SIM, never the verification fields.
+-- Users may set name, IMEI and SIM on insert, rename later, never verify.
 revoke insert, update on public.devices from authenticated;
 grant insert (name, imei, sim_number) on public.devices to authenticated;
 grant update (name, sim_number) on public.devices to authenticated;
+
+-- Changing the SIM number drops verification until the device is re-paired.
+create function public.devices_reset_verified() returns trigger
+language plpgsql as $$
+begin
+  if new.sim_number is distinct from old.sim_number or new.imei is distinct from old.imei then
+    new.verified := false;
+  end if;
+  return new;
+end $$;
+
+create trigger devices_reset_verified before update on public.devices
+  for each row execute function public.devices_reset_verified();
 
 create policy "clips of own devices" on public.audio_clips
   for all using (exists (select 1 from public.devices d where d.id = device_id and d.owner_id = auth.uid()))
