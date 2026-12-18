@@ -1,0 +1,16 @@
+{
+  "name": "SafeTrack – Personal Safety",
+  "short_name": "SafeTrack",
+  "description": "Live tracker location and battery, SOS alert, audio clips and one-tap Listen In Live.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

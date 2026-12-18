@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="description" content="Personal safety tracker PWA: live GPS and battery from a tracker, SOS alert, audio clips and one-tap Listen In Live.">
+  <title>SafeTrack · Personal Safety PWA (demo)</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Sign in -->
+  <section id="screen-login" class="screen active" aria-labelledby="login-title">
+    <div class="login-card">
+      <img src="icons/icon.svg" alt="" class="login-logo" width="72" height="72">
+      <h1 id="login-title">SafeTrack</h1>
+      <p class="muted">Live location, battery and SOS for your trackers.</p>
+      <form id="login-form" autocomplete="on">
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" required placeholder="you@example.com" autocomplete="email">
+        <button type="submit" class="btn btn-primary">Send magic link</button>
+      </form>
+      <button id="demo-login" class="btn btn-ghost" type="button">Continue with demo account</button>
+      <p class="tiny muted">Demo mode: no data leaves your phone. In production, sign-in runs on Supabase Auth.</p>
+    </div>
+  </section>
+
+  <!-- App shell -->
+  <div id="app" hidden>
+    <header class="topbar">
+      <div>
+        <p class="tiny muted" id="device-label">Tracker</p>
+        <h2 id="device-name">—</h2>
+      </div>
+      <div class="status-pills">
+        <span class="pill" id="pill-battery" title="Battery">🔋 —</span>
+        <span class="pill" id="pill-online" title="Connection">● —</span>
+      </div>
+    </header>
+
+    <!-- Map -->
+    <section id="screen-map" class="screen active" aria-label="Live map">
+      <div id="map" role="region" aria-label="Map with tracker position"></div>
+      <div class="sheet">
+        <div class="stats">
+          <div><span class="tiny muted">Last update</span><strong id="stat-time">—</strong></div>
+          <div><span class="tiny muted">Speed</span><strong id="stat-speed">—</strong></div>
+          <div><span class="tiny muted">Accuracy</span><strong id="stat-acc">—</strong></div>
+        </div>
+        <a id="listen-btn" class="btn btn-call" href="#">📞 Listen In Live</a>
+        <p class="tiny muted center">Opens your phone dialer with the tracker SIM.</p>
+      </div>
+    </section>
+
+    <!-- SOS -->
+    <section id="screen-sos" class="screen" aria-label="SOS">
+      <div class="sos-wrap">
+        <button id="sos-btn" class="sos-btn" type="button" aria-label="Trigger SOS alert">SOS</button>
+        <p class="muted center">Press to start a loud alarm, vibration and a full-screen alert with the last known location.</p>
+      </div>
+    </section>
+
+    <!-- Audio -->
+    <section id="screen-audio" class="screen" aria-label="Audio clips">
+      <h3 class="section-title">Audio clips from the tracker</h3>
+      <ul id="clip-list" class="list"></ul>
+      <p class="tiny muted">Production: short Opus clips are stored in Supabase Storage and streamed with signed URLs.</p>
+    </section>
+
+    <!-- Devices -->
+    <section id="screen-devices" class="screen" aria-label="Devices">
+      <h3 class="section-title">My devices</h3>
+      <ul id="device-list" class="list"></ul>
+      <form id="device-form" class="card">
+        <h4>Add a tracker</h4>
+        <label for="d-name">Name</label>
+        <input id="d-name" required placeholder="Grandma's watch">
+        <label for="d-imei">IMEI (15 digits)</label>
+        <input id="d-imei" required inputmode="numeric" pattern="\d{15}" placeholder="356938035643809">
+        <label for="d-sim">Tracker SIM number</label>
+        <input id="d-sim" required inputmode="tel" pattern="\+?[0-9 ]{7,16}" placeholder="+234 801 234 5678">
+        <button class="btn btn-primary" type="submit">Save device</button>
+      </form>
+      <button id="logout" class="btn btn-ghost" type="button">Sign out</button>
+    </section>
+
+    <nav class="tabbar" aria-label="Main">
+      <button data-tab="map" class="active" type="button"><span>🗺️</span>Map</button>
+      <button data-tab="sos" type="button"><span>🚨</span>SOS</button>
+      <button data-tab="audio" type="button"><span>🎧</span>Audio</button>
+      <button data-tab="devices" type="button"><span>📟</span>Devices</button>
+    </nav>
+  </div>
+
+  <!-- Full-screen SOS alert -->
+  <div id="sos-alert" class="sos-alert" hidden role="alertdialog" aria-labelledby="sos-title">
+    <h1 id="sos-title">SOS ALERT</h1>
+    <p id="sos-device"></p>
+    <p id="sos-where" class="mono"></p>
+    <a id="sos-call" class="btn btn-call big" href="#">📞 Call tracker</a>
+    <button id="sos-stop" class="btn btn-light big" type="button">Stop alarm</button>
+  </div>
+
+  <div id="install-banner" class="install" hidden>
+    <span>Install SafeTrack on your home screen</span>
+    <button id="install-btn" class="btn btn-primary small" type="button">Install</button>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
