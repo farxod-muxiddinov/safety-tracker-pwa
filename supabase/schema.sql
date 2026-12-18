@@ -65,6 +65,10 @@ create index pairing_attempts_user_at on public.pairing_attempts (user_id, at de
 -- Leaving the shared bucket off the code paths means strangers' failures can
 -- never lock the real owner out, and the vendor binding code stays a working
 -- recovery path. Sign-up requires a confirmed email to slow account fan-out.
+-- The vendor binding code is static, so it also gets a per-IMEI cap of 20
+-- checks per day across all accounts; switching accounts can't avoid it. If
+-- that cap is ever hit, the owner recovers through support or a vendor
+-- binding reset, which issues a new code.
 create function public.reserve_pairing_attempt(p_imei text, p_user uuid, p_kind text)
 returns boolean
 language plpgsql security definer set search_path = public as $$
@@ -87,6 +91,11 @@ begin
         and kind = p_kind and at > now() - interval '1 hour') >= lim[2])
   or (select count(*) from pairing_attempts where user_id = p_user
         and kind = p_kind and at > now() - interval '1 hour') >= lim[3] then
+    return false;
+  end if;
+
+  if p_kind = 'vendor_check' and (select count(*) from pairing_attempts where imei = p_imei
+        and kind = 'vendor_check' and at > now() - interval '1 day') >= 20 then
     return false;
   end if;
 
