@@ -1,4 +1,4 @@
-﻿# SafeTrack: personal safety tracker PWA
+# SafeTrack: personal safety tracker PWA
 
 **Live demo:** https://farxod-muxiddinov.github.io/safety-tracker-pwa/ (open it on your phone and tap "Add to Home Screen")
 
@@ -19,10 +19,10 @@ The demo runs in **demo mode**: data stays in the browser's localStorage and the
 ## Production setup (free tiers)
 
 ```
-Phone (PWA on Vercel) â”€â”€â–º /api/tracker (Vercel function) â”€â”€â–º Tracker vendor HTTP API
-        â”‚                       â”‚  keeps TRACKER_API_KEY server-side,
-        â”‚                       â”‚  checks the user owns the IMEI
-        â””â”€â”€â–º Supabase: Auth (magic link), profiles, devices, audio_clips, Storage (Opus)
+Phone (PWA on Vercel) ──► /api/tracker (Vercel function) ──► Tracker vendor HTTP API
+        │                       │  keeps TRACKER_API_KEY server-side,
+        │                       │  checks the user owns the IMEI
+        └──► Supabase: Auth (magic link), profiles, devices, audio_clips, Storage (Opus)
 ```
 
 1. **Supabase:** create a project, run [`supabase/schema.sql`](supabase/schema.sql). Every table has row-level security, so a user only sees their own devices and clips. An IMEI can belong to one account only, and a new device stays `verified = false` until the user proves possession (the vendor's binding code, or a pairing code sent by SMS to the SIM the vendor has on record). The location proxy serves verified devices only, so nobody can track a stranger by typing their IMEI.
@@ -44,4 +44,4 @@ supabase/schema.sql   tables, row-level security, private storage bucket
 No build step and no framework lock-in: plain HTML, CSS and JavaScript, so the code is easy to read and to hand over.
 
 ---
-Built by [Farxod Muxiddinov](https://github.com/farxod-muxiddinov) Â· AI automation, Telegram bots and web apps.
+Built by [Farxod Muxiddinov](https://github.com/farxod-muxiddinov) · AI automation, Telegram bots and web apps.
